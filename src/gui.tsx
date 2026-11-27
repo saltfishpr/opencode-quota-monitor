@@ -22,6 +22,8 @@ export default Plugin.define({
       remaining: "Subscription remaining",
       balance: "API key balance",
       resets: "Resets",
+      failed: "Read failed",
+      retry: "Click to retry",
     },
     zh: {
       week: "周",
@@ -31,11 +33,15 @@ export default Plugin.define({
       remaining: "订阅剩余额度",
       balance: "API key 余额",
       resets: "重置时间",
+      failed: "读取失败",
+      retry: "点击重试",
     },
   },
   setup(ctx) {
     // Match gui-plugins/src/context/indicator.tsx in OpenCode 2.2.5; the SDK Button has no style prop.
-    ctx.add(Style, `
+    ctx.add(
+      Style,
+      `
       [data-component="button-v2"].quota-monitor-button {
         flex-shrink: 0;
         padding: 0 6px;
@@ -44,13 +50,15 @@ export default Plugin.define({
       .quota-monitor-button:active > span {
         color: var(--v2-text-text-muted);
       }
-    `);
+    `,
+    );
     ctx.add(Slot, {
       at: "session.header",
       order: 5,
       render(input) {
         const [snapshot, setSnapshot] = createSignal<QuotaSnapshot | null>(null);
         const [busy, setBusy] = createSignal(false);
+        const [failed, setFailed] = createSignal<string>();
         let refresh = () => {};
         createKeyed(
           () => {
@@ -71,9 +79,13 @@ export default Plugin.define({
                     { providerID: target.providerID },
                     { location: target.location, signal: controller.signal },
                   )) as QuotaSnapshot | null;
-                if (!controller.signal.aborted) setSnapshot(value);
-              } catch {
-                if (!controller.signal.aborted) setSnapshot(null);
+                if (!controller.signal.aborted) {
+                  setSnapshot(value);
+                  setFailed(undefined);
+                }
+              } catch (error) {
+                // Keep the last successful snapshot so a transient failure only marks the value as stale.
+                if (!controller.signal.aborted) setFailed(failureMessage(error));
               } finally {
                 if (!controller.signal.aborted) setBusy(false);
               }
@@ -85,6 +97,7 @@ export default Plugin.define({
               clearInterval(timer);
               setSnapshot(null);
               setBusy(false);
+              setFailed(undefined);
               refresh = () => {};
             });
           },
@@ -109,13 +122,12 @@ export default Plugin.define({
           const quota = snapshot();
           if (quota?.mode !== "balance" || !quota.balances.length) return;
           return (
-            quota.balances.find((item) => item.currency === ctx.stores.selection.value.currency) ??
-            quota.balances[0]
+            quota.balances.find((item) => item.currency === ctx.stores.selection.value.currency) ?? quota.balances[0]
           );
         });
         const display = () => {
           const quota = snapshot();
-          if (!quota) return "";
+          if (!quota) return failed() ? "!" : "";
           if (quota.mode === "balance") {
             const balance = visibleBalance();
             return balance ? formatBalance(balance) : "";
@@ -125,30 +137,34 @@ export default Plugin.define({
         };
         const title = () => {
           const quota = snapshot();
-          if (!quota) return "";
-          if (quota.mode === "balance") {
+          let value = "";
+          if (quota?.mode === "balance") {
             const balance = visibleBalance();
-            return balance ? `${ctx.t("balance")}\n${formatBalance(balance)}` : "";
+            value = balance ? `${ctx.t("balance")}\n${formatBalance(balance)}` : "";
+          } else if (quota) {
+            const resetsAt = visibleWindow()?.resetsAt;
+            value = [
+              ctx.t("remaining"),
+              resetsAt ? `${ctx.t("resets")} ${new Date(resetsAt).toLocaleString(ctx.locale.locale())}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n");
           }
-          const resetsAt = visibleWindow()?.resetsAt;
-          return [
-            ctx.t("remaining"),
-            resetsAt ? `${ctx.t("resets")} ${new Date(resetsAt).toLocaleString(ctx.locale.locale())}` : "",
-          ]
-            .filter(Boolean)
-            .join("\n");
+          const failure = failed();
+          return [value, failure ? `${ctx.t("failed")}: ${failure}\n${ctx.t("retry")}` : ""].filter(Boolean).join("\n");
         };
 
         return (
           <Show when={display()}>
-            <ctx.ui.Tooltip
-              placement="bottom"
-              value={<span style={{ "white-space": "pre-line" }}>{title()}</span>}
-            >
+            <ctx.ui.Tooltip placement="bottom" value={<span style={{ "white-space": "pre-line" }}>{title()}</span>}>
               <ctx.ui.Button
                 variant="ghost-muted"
                 class="quota-monitor-button"
                 onClick={() => {
+                  if (failed()) {
+                    void refresh();
+                    return;
+                  }
                   const quota = snapshot();
                   if (quota?.mode === "balance") {
                     if (quota.balances.length > 1) {
@@ -228,3 +244,10 @@ export default Plugin.define({
     });
   },
 });
+
+function failureMessage(error: unknown) {
+  if (error !== null && typeof error === "object" && "message" in error && typeof error.message === "string") {
+    return error.message;
+  }
+  return String(error);
+}

@@ -62,6 +62,14 @@ export const Quota = Rpc.define({
           },
         ],
       },
+      errors: {
+        unavailable: {
+          type: "object",
+          properties: { reason: { type: "string" } },
+          required: ["reason"],
+          additionalProperties: false,
+        },
+      },
     },
   },
 });

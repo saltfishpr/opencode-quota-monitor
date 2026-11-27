@@ -18,7 +18,7 @@ pnpm run dev
 ## 代码结构
 
 - 插件 id 和 RPC id 均为 `opencode-quota-monitor`，与包名一致。
-- `src/index.ts`：注册 `opencode-quota-monitor` RPC；读取当前 integration connection 和 credential；请求 provider usage；解析后附加 `updatedAt`，失败返回 `null`。
+- `src/index.ts`：注册 `opencode-quota-monitor` RPC；读取当前 integration connection 和 credential；请求 provider usage；解析后附加 `updatedAt`。无数据时返回 `null`，临时失败返回 `unavailable` RPC 错误。
 - `src/rpc.ts`：RPC `read` 的输入/输出 schema。
 - `src/types.ts`：核心数据类型和 `Provider` 接口。
 - `src/providers.ts`：各 provider 实现和 `providers` 数组。
@@ -50,7 +50,7 @@ interface Provider {
 
 同一个 provider 可以根据凭据支持不同计费模式。认证方式与计费模式相互独立，例如 Copilot 的 key 查询订阅额度。
 
-缺失或无效的数据由 `parse` 返回 `undefined`；该值表示无数据，与 0 区分。RPC 在成功解析后添加 `updatedAt`，不支持或查询失败时返回 `null`。`resetsAt` 和 `updatedAt` 均为毫秒级 Unix 时间戳。
+缺失或无效的数据由 `parse` 返回 `undefined`；该值表示无数据，与 0 区分。不支持该 provider、没有可用凭据或解析为空时 RPC 返回 `null`；凭据读取、HTTP、超时或网络失败返回 `unavailable` 错误，`data.reason` 为 `credential`、`http`、`timeout` 或 `network`。GUI 保留上次成功快照并在 tooltip 标记失败。RPC 在成功解析后添加 `updatedAt`。`resetsAt` 和 `updatedAt` 均为毫秒级 Unix 时间戳。
 
 新增 provider 时，实现 `Provider` 并加入 `src/providers.ts` 的 `providers` 数组，RPC 和 GUI 自动适配。上游 usage 接口变更时，更新对应实现。
 
@@ -70,13 +70,13 @@ OpenCode Go 的模型 provider 为 `opencode-go`，凭据存放在 integration `
 
 ## 官方 UI 源码
 
-按钮样式与 OpenCode 2.2.5 内置 Context 用量组件对齐。官方仓库为 [anomalyco/opencode](https://github.com/anomalyco/opencode)。Desktop 工程入口位于 [`packages/desktop`](https://github.com/anomalyco/opencode/tree/dev/packages/desktop)，Context 用量组件位于 `packages/gui-plugins`，共享 UI 组件位于 `packages/ui`。下表链接固定到已核验的 `dev` commit [`ffe6fed58334d921f64a86a8d86128bff5a4b566`](https://github.com/anomalyco/opencode/commit/ffe6fed58334d921f64a86a8d86128bff5a4b566)；该快照用于源码参考，不是 OpenCode 2.2.5 的版本标签。
+按钮样式与 OpenCode Desktop 内置 Context 用量组件对齐；原始规格按 2.2.5 核对，升级到 2.4.x 后需目视确认。官方仓库为 [anomalyco/opencode](https://github.com/anomalyco/opencode)。Desktop 工程入口位于 [`packages/desktop`](https://github.com/anomalyco/opencode/tree/dev/packages/desktop)，Context 用量组件位于 `packages/gui-plugins`，共享 UI 组件位于 `packages/ui`。下表链接固定到已核验的 `dev` commit [`ffe6fed58334d921f64a86a8d86128bff5a4b566`](https://github.com/anomalyco/opencode/commit/ffe6fed58334d921f64a86a8d86128bff5a4b566)；该快照用于源码参考，不是 OpenCode 2.2.5 的版本标签。
 
-| 用途 | 官方源码 | 对齐依据 |
-| --- | --- | --- |
-| Context 用量按钮 | [`packages/gui-plugins/src/context/indicator.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/gui-plugins/src/context/indicator.tsx) | `SessionContextUsage` 使用 `ghost-muted`、默认尺寸、左右 padding 6px、图文间距 8px，文字颜色为 `--v2-text-text-faint`。 |
-| Button 默认尺寸 | [`packages/ui/src/actions/button/button.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/actions/button/button.tsx) | 未指定 `size` 时使用 `normal`。 |
-| Button 样式 | [`packages/ui/src/actions/button/button.css`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/actions/button/button.css) | `normal` 高度 28px，圆角 6px，字号 13px，行高 20px；`ghost-muted` 字重 440，并提供 hover/active 样式。 |
-| 进度环结构 | [`packages/ui/src/feedback/progress-circle/progress-circle.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/feedback/progress-circle/progress-circle.tsx) | Context 使用 `compact` 外观、16px 尺寸；viewBox 为 14×14，描边宽度 1.5，半径 6.25。 |
-| 进度环样式 | [`packages/ui/src/feedback/progress-circle/progress-circle.css`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/feedback/progress-circle/progress-circle.css) | 从顶部开始绘制，使用官方背景色、前景色和进度过渡动画。 |
-| 插件 UI 适配 | [`packages/app/src/runtime/plugin/ui.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/app/src/runtime/plugin/ui.tsx) | `ctx.ui.Button` 和 `ctx.ui.Tooltip` 映射到官方组件。Button 未透传 `style`，插件通过 `Style` 和专用 class 覆盖 padding 与颜色。 |
+| 用途             | 官方源码                                                                                                                                                                                                           | 对齐依据                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Context 用量按钮 | [`packages/gui-plugins/src/context/indicator.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/gui-plugins/src/context/indicator.tsx)                             | `SessionContextUsage` 使用 `ghost-muted`、默认尺寸、左右 padding 6px、图文间距 8px，文字颜色为 `--v2-text-text-faint`。        |
+| Button 默认尺寸  | [`packages/ui/src/actions/button/button.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/actions/button/button.tsx)                                       | 未指定 `size` 时使用 `normal`。                                                                                                |
+| Button 样式      | [`packages/ui/src/actions/button/button.css`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/actions/button/button.css)                                       | `normal` 高度 28px，圆角 6px，字号 13px，行高 20px；`ghost-muted` 字重 440，并提供 hover/active 样式。                         |
+| 进度环结构       | [`packages/ui/src/feedback/progress-circle/progress-circle.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/feedback/progress-circle/progress-circle.tsx) | Context 使用 `compact` 外观、16px 尺寸；viewBox 为 14×14，描边宽度 1.5，半径 6.25。                                            |
+| 进度环样式       | [`packages/ui/src/feedback/progress-circle/progress-circle.css`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ui/src/feedback/progress-circle/progress-circle.css) | 从顶部开始绘制，使用官方背景色、前景色和进度过渡动画。                                                                         |
+| 插件 UI 适配     | [`packages/app/src/runtime/plugin/ui.tsx`](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/app/src/runtime/plugin/ui.tsx)                                             | `ctx.ui.Button` 和 `ctx.ui.Tooltip` 映射到官方组件。Button 未透传 `style`，插件通过 `Style` 和专用 class 覆盖 padding 与颜色。 |
